@@ -1,1 +1,1 @@
-include src/name_of_the_machine/*.yaml
+include src/guessing_machine/*.yaml

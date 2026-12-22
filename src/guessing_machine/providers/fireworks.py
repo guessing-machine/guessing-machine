@@ -5,65 +5,68 @@
 This source code is licensed under the license found in the
 LICENSE file in the root directory of this source tree.
 """
+import json
 import urllib.request
 import urllib.error
-import json
 from os import environ
 
 
-def respond(messages=None, instructions=None, **kwargs):
+def decode_output(output):
+    # Parse the result
+    text = ''; thoughts = ''
+    for part in output:
+        part_type = part.get('type', None)
+        if part_type == 'message':
+            text = " ".join([chunk['text'] for chunk in part['content'] if chunk['type'] == 'output_text'])
+        elif part_type == 'reasoning':
+            thoughts = " ".join([chunk['text'] for chunk in part['summary'] if chunk['type'] == 'summary_text'])
+    function_calls = [part for part in output if part['type'] == 'function_call']
+    return thoughts, text, function_calls
+
+
+def respond(messages=None, instructions=None, tools=None, **kwargs):
     """ All parameters should be in kwargs, but they are optional
     """
-    api_key = environ.get("OPENAI_API_KEY", '')
-    default_model = environ.get("OPENAI_DEFAULT_MODEL", 'gpt-5.4')
-    api_base = environ.get("OPENAI_API_BASE", "https://api.openai.com/v1")
+    # The configuration.
+    api_key = environ.get('FIREWORKS_API_KEY')
+    api_base = environ.get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1')
+    default_model = environ.get('FIREWORKS_DEFAULT_MODEL', 'accounts/fireworks/models/kimi-k3')
 
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + api_key,
+        "User-Agent": "Guessing-Machine"
+    }
+
+    # Receive the instruction
     instruction = kwargs.get('system_instruction', instructions)
 
-    # Define the payload
+    # Define the initial payload
     payload = {
         "model":            kwargs.get("model", default_model),
         "instructions":     instruction,
         "input":            messages,
-        "max_output_tokens": kwargs.get("max_tokens", 64000),
+        "max_output_tokens": kwargs.get("max_tokens", 132000),
         "reasoning": {
-            "effort": "xhigh",
+            "effort": "max",
             "summary": "detailed"
         }
     }
-
     # Convert data dictionary to JSON and encode it to bytes
     data_bytes = json.dumps(payload).encode('utf-8')
-
-    # Set the mandatory headers
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-        "User-Agent": "Name-of-the-Machine"
-    }
-
     # Create the Request object
     req = urllib.request.Request(
         f'{api_base}/responses',
         data=data_bytes,
         headers=headers,
         method="POST")
-
+    # Try to query
     try:
         # Execute the request
-        with urllib.request.urlopen(req, timeout=300) as response:
+        with urllib.request.urlopen(req, timeout=3000) as response:
             response_data = response.read().decode('utf-8')
             output = json.loads(response_data)
-            text = ''
-            thoughts = ''
-            for part in output['output']:
-                if part['type'] == 'message':
-                    for chunk in part['content']:
-                        text += chunk['text']
-                elif part['type'] == 'reasoning':
-                    for chunk in part['summary']:
-                        thoughts += chunk['text']
-        return thoughts, text
+            thoughts, text, function_calls = decode_output(output.get('output', {}))
 
     except urllib.error.HTTPError as e:
         # Handle HTTP errors (e.g., 401 Unauthorized, 400 Bad Request)
@@ -76,6 +79,8 @@ def respond(messages=None, instructions=None, **kwargs):
         # Handle network/connection errors
         print(f"Failed to reach the server: {e.reason}")
         return '', ''
+
+    return thoughts, text
 
 
 if __name__ == "__main__":
